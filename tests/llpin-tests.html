@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FileSure — Stage 4 LLPIN Test Suite</title>
+  <style>
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      margin: 0;
+      padding: 32px 24px;
+      background: #f4f6f9;
+      color: #162235;
+    }
+    main {
+      max-width: 960px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #dce3ec;
+      border-radius: 12px;
+      padding: 24px 28px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.5rem; color: #0f294a; }
+    .summary { margin: 0 0 20px; padding: 10px 14px; border-radius: 8px; font-weight: 600; }
+    .summary.pass { background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; }
+    .summary.fail { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { padding: 9px 10px; border-bottom: 1px solid #e5eaf1; text-align: left; vertical-align: top; }
+    th { background: #f8fafc; color: #0f294a; font-weight: 700; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85em; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; }
+    .badge-pass { background: #dcfce7; color: #166534; }
+    .badge-fail { background: #fee2e2; color: #991b1b; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Stage 4 LLPIN Integration Test Suite</h1>
+    <p class="summary" id="summary">Running tests...</p>
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Case</th>
+          <th>Status</th>
+          <th>Detail</th>
+        </tr>
+      </thead>
+      <tbody id="results"></tbody>
+    </table>
+  </main>
+
+  <script src="../js/data.js"></script>
+  <script src="../js/validation.js"></script>
+  <script src="../js/decoder.js"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      const V = window.FileSureValidation;
+      const D = window.FileSureDecoder;
+      const cases = [];
+
+      function addTest(name, fn) { cases.push({ name, fn }); }
+      function assert(condition, detail) { if (!condition) throw new Error(detail); }
+
+      addTest('Canonical MCA 2012 example AAB-1234 passes with unverified flag', () => {
+        const res = V.validateLLPIN('AAB-1234');
+        assert(res.structuralValid === true, 'Expected structuralValid=true');
+        assert(res.usedHyphen === true, 'Expected usedHyphen=true');
+        assert(res.normalized === 'AAB-1234', 'Expected AAB-1234');
+        assert(res.normalizedCompact === 'AAB1234', 'Expected compact AAB1234');
+        assert(res.sections.prefix === 'AAB' && res.sections.suffix === '1234', 'Expected prefix/suffix');
+        assert(res.mcaVerified === false, 'Must not claim MCA verification');
+        assert(res.references === null, 'Must not attach CIN references');
+        assert(res.warnings.some((w) => w.code === 'LLPIN_OBSERVED_CONVENTION'), 'Expected observed caveat');
+      });
+
+      addTest('Lowercase and surrounding whitespace normalize cleanly', () => {
+        const res = V.validateLLPIN('  aab-1234  ');
+        assert(res.structuralValid === true, 'Expected valid');
+        assert(res.normalized === 'AAB-1234', 'Expected AAB-1234');
+        assert(res.usedHyphen === true, 'Expected usedHyphen=true');
+      });
+
+      addTest('Optional omitted hyphen (aab1234) accepted and normalized to AAB-1234', () => {
+        const res = V.validateLLPIN('aab1234');
+        assert(res.structuralValid === true, 'Expected valid');
+        assert(res.usedHyphen === false, 'Expected usedHyphen=false');
+        assert(res.normalized === 'AAB-1234', 'Expected display AAB-1234');
+        assert(res.normalizedCompact === 'AAB1234', 'Expected compact AAB1234');
+        assert(res.warnings.some((w) => w.code === 'LLPIN_HYPHEN_OMITTED'), 'Expected omitted-hyphen note');
+      });
+
+      addTest('Empty and whitespace-only inputs rejected', () => {
+        assert(!V.validateLLPIN('').structuralValid && V.validateLLPIN('').errors[0].code === 'EMPTY_INPUT', 'Empty');
+        assert(!V.validateLLPIN('   \t  ').structuralValid && V.validateLLPIN('   \t  ').errors[0].code === 'EMPTY_INPUT', 'Whitespace');
+      });
+
+      addTest('Invalid prefix (12A-1234) and invalid suffix (AAA-12B4) rejected', () => {
+        const p = V.validateLLPIN('12A-1234');
+        assert(!p.structuralValid && p.errors.length === 1 && p.errors[0].code === 'LLPIN_PREFIX', 'Prefix error');
+
+        const s = V.validateLLPIN('AAA-12B4');
+        assert(!s.structuralValid && s.errors.length === 1 && s.errors[0].code === 'LLPIN_SUFFIX', 'Suffix error');
+      });
+
+      addTest('Both invalid prefix and suffix (12A-12B4) report both errors', () => {
+        const res = V.validateLLPIN('12A-12B4');
+        assert(!res.structuralValid && res.errors.length === 2, `Expected 2 errors, got ${res.errors.length}`);
+        assert(res.errors.some((e) => e.code === 'LLPIN_PREFIX'), 'Missing prefix error');
+        assert(res.errors.some((e) => e.code === 'LLPIN_SUFFIX'), 'Missing suffix error');
+      });
+
+      addTest('Leading, trailing, and misplaced hyphens rejected', () => {
+        assert(V.validateLLPIN('-AAA1234').errors[0].code === 'LLPIN_HYPHEN_POS', 'Leading hyphen');
+        assert(V.validateLLPIN('AAA1234-').errors[0].code === 'LLPIN_HYPHEN_POS', 'Trailing hyphen');
+        assert(V.validateLLPIN('AA-B1234').errors[0].code === 'LLPIN_HYPHEN_POS', 'Index 2 hyphen');
+      });
+
+      addTest('Multiple hyphens rejected', () => {
+        assert(V.validateLLPIN('AAA--1234').errors[0].code === 'LLPIN_MULTI_HYPHEN', 'Double hyphen');
+        assert(V.validateLLPIN('A-AA-1234').errors[0].code === 'LLPIN_MULTI_HYPHEN', 'Two separated hyphens');
+      });
+
+      addTest('Too short and too long inputs (with or without hyphen) rejected as length error', () => {
+        assert(V.validateLLPIN('AAA-123').errors[0].code === 'LLPIN_LENGTH', 'AAA-123');
+        assert(V.validateLLPIN('AAA-12345').errors[0].code === 'LLPIN_LENGTH', 'AAA-12345');
+        assert(V.validateLLPIN('AA1234').errors[0].code === 'LLPIN_LENGTH', 'AA1234');
+        assert(V.validateLLPIN('AAA12345').errors[0].code === 'LLPIN_LENGTH', 'AAA12345');
+      });
+
+      addTest('Internal spaces and unsupported special characters rejected', () => {
+        assert(V.validateLLPIN('AAB 1234').errors[0].code === 'INTERNAL_SPACES', 'Space');
+        assert(V.validateLLPIN('AAB_1234').errors[0].code === 'SPECIAL_CHARS', 'Underscore');
+        assert(V.validateLLPIN('AAB@1234').errors[0].code === 'SPECIAL_CHARS', 'At sign');
+      });
+
+      addTest('CIN entered in LLPIN mode gives helpful mode-switch hint', () => {
+        const res = V.validateIdentifier('LLPIN', 'U74140DL2020PTC123456');
+        assert(!res.structuralValid && res.errors[0].code === 'LLPIN_LENGTH', 'Expected LLPIN_LENGTH');
+        assert(res.errors[0].message.includes('CIN'), 'Expected CIN hint in message');
+      });
+
+      addTest('CIN decoder never decodes a valid LLPIN', () => {
+        const validLlpin = V.validateLLPIN('AAB-1234');
+        assert(D.decodeCIN(validLlpin) === null, 'decodeCIN must reject LLPIN result object');
+        assert(D.decodeCIN('AAB-1234') === null, 'decodeCIN must reject raw LLPIN string');
+      });
+
+      const tbody = document.getElementById('results');
+      let passed = 0;
+
+      cases.forEach((tc, idx) => {
+        const tr = document.createElement('tr');
+        let ok = true;
+        let detail = 'OK';
+        try { tc.fn(); passed += 1; } catch (err) { ok = false; detail = err.message || String(err); }
+        tr.innerHTML =
+          `<td>${idx + 1}</td>` +
+          `<td>${tc.name}</td>` +
+          `<td><span class="badge ${ok ? 'badge-pass' : 'badge-fail'}">${ok ? 'PASS' : 'FAIL'}</span></td>` +
+          `<td><code>${detail.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code></td>`;
+        tbody.appendChild(tr);
+      });
+
+      const summary = document.getElementById('summary');
+      const total = cases.length;
+      const failed = total - passed;
+      summary.textContent = `${passed} / ${total} tests passed (${failed} failed)`;
+      summary.classList.add(failed === 0 ? 'pass' : 'fail');
+      document.title = `[${passed}/${total}] FileSure Stage 4 LLPIN Tests`;
+    })();
+  </script>
+</body>
+</html>

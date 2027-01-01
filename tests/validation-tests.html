@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FileSure — Stage 2 Validation Test Suite</title>
+  <style>
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      margin: 0;
+      padding: 32px 24px;
+      background: #f4f6f9;
+      color: #162235;
+    }
+    main {
+      max-width: 960px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #dce3ec;
+      border-radius: 12px;
+      padding: 24px 28px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.5rem;
+      color: #0f294a;
+    }
+    .summary {
+      margin: 0 0 20px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-weight: 600;
+    }
+    .summary.pass {
+      background: #f0fdf4;
+      color: #15803d;
+      border: 1px solid #bbf7d0;
+    }
+    .summary.fail {
+      background: #fef2f2;
+      color: #b91c1c;
+      border: 1px solid #fecaca;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+    }
+    th, td {
+      padding: 9px 10px;
+      border-bottom: 1px solid #e5eaf1;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: #f8fafc;
+      color: #0f294a;
+      font-weight: 700;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.85em;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+    .badge-pass { background: #dcfce7; color: #166534; }
+    .badge-fail { background: #fee2e2; color: #991b1b; }
+    .note {
+      margin-top: 16px;
+      font-size: 0.85rem;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Stage 2 Validation &amp; Reference Test Suite</h1>
+    <p class="summary" id="summary">Running tests...</p>
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Case</th>
+          <th>Status</th>
+          <th>Detail</th>
+        </tr>
+      </thead>
+      <tbody id="results"></tbody>
+    </table>
+    <p class="note">
+      Test cases follow the approved First and Second Research Reviews. Fictional inputs are used only to test structural validation and are not paired with invented company names.
+    </p>
+  </main>
+
+  <script src="../js/data.js"></script>
+  <script src="../js/validation.js"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      const V = window.FileSureValidation;
+      const D = window.FileSureData;
+      const CURRENT_YEAR = 2026;
+      const cases = [];
+
+      function addTest(name, fn) {
+        cases.push({ name, fn });
+      }
+
+      function assert(condition, detail) {
+        if (!condition) {
+          throw new Error(detail);
+        }
+      }
+
+      // --- CIN valid & reference separation cases ---
+      addTest('CIN structural sample U74140DL2020PTC123456 passes; 74140 noted as NIC 2004', () => {
+        const res = V.validateCIN('U74140DL2020PTC123456', { currentYear: CURRENT_YEAR });
+        assert(res.structuralValid === true, 'Expected structuralValid=true');
+        assert(res.mcaVerified === false, 'Expected mcaVerified=false');
+        assert(res.references.state.name === 'Delhi', 'Expected DL -> Delhi');
+        assert(res.references.companyType.code === 'PTC', 'Expected PTC');
+        assert(res.references.nic.recognizedInNic2004 === true, 'Expected 74140 in NIC 2004');
+        assert(res.references.nic.recognizedInNic2008 === false, 'Expected 74140 absent in NIC 2008');
+        assert(res.warnings.some((w) => w.code === 'NIC_2004_ONLY'), 'Expected NIC_2004_ONLY warning');
+      });
+
+      addTest('CIN known ref L27100MH1907PLC000260 passes structurally', () => {
+        const res = V.validateCIN('L27100MH1907PLC000260', { currentYear: CURRENT_YEAR });
+        assert(res.structuralValid === true, 'Expected structuralValid=true');
+        assert(res.sections.listingStatus === 'L', 'Expected L');
+        assert(res.references.state.name === 'Maharashtra', 'Expected MH -> Maharashtra');
+        assert(res.references.companyType.code === 'PLC', 'Expected PLC');
+        assert(res.references.nic.recognizedInNic2008 === false, 'Expected partial NIC lookup warning');
+      });
+
+      addTest('CIN lowercase + surrounding spaces normalizes and passes', () => {
+        const res = V.validateCIN('  u74140dl2020ptc123456  ', { currentYear: CURRENT_YEAR });
+        assert(res.structuralValid === true, 'Expected structuralValid=true');
+        assert(res.normalized === 'U74140DL2020PTC123456', 'Expected uppercase trimmed normalization');
+      });
+
+      addTest('CIN with alternate/historical state codes preserves original code and warns', () => {
+        const tg = V.validateCIN('U74140TG2020PTC123456', { currentYear: CURRENT_YEAR });
+        assert(tg.structuralValid === true && tg.sections.stateCode === 'TG', 'TG must stay TG');
+        assert(tg.references.state.status === 'alternate', 'Expected TG alternate status');
+        assert(tg.warnings.some((w) => w.code === 'STATE_ALTERNATE'), 'Expected alternate warning for TG');
+
+        const dd = V.validateCIN('U74140DD2015PTC123456', { currentYear: CURRENT_YEAR });
+        assert(dd.structuralValid === true && dd.sections.stateCode === 'DD', 'DD must stay DD');
+        assert(dd.references.state.status === 'historical', 'Expected DD historical status');
+        assert(dd.warnings.some((w) => w.code === 'STATE_HISTORICAL'), 'Expected historical warning for DD');
+
+        const ut = V.validateCIN('U74140UT2020PTC123456', { currentYear: CURRENT_YEAR });
+        assert(ut.structuralValid === true && ut.references.state.name === 'Uttarakhand', 'Expected UT -> Uttarakhand');
+
+        const orCode = V.validateCIN('U74140OR2020PTC123456', { currentYear: CURRENT_YEAR });
+        assert(orCode.structuralValid === true && orCode.references.state.name === 'Odisha', 'Expected OR -> Odisha');
+      });
+
+      addTest('CIN with unknown state code ZZ remains structurally valid with warning', () => {
+        const res = V.validateCIN('U74140ZZ2020PTC123456', { currentYear: CURRENT_YEAR });
+        assert(res.structuralValid === true, 'Unknown state must not fail structure');
+        assert(res.warnings.some((w) => w.code === 'CIN_STATE_UNKNOWN'), 'Expected CIN_STATE_UNKNOWN warning');
+      });
+
+      addTest('CIN with FLC warns about conflicting government documentation', () => {
+        const res = V.validateCIN('U74140DL2020FLC123456', { currentYear: CURRENT_YEAR });
+        assert(res.structuralValid === true, 'FLC must remain structurally valid');
+        assert(res.references.companyType.caution === true, 'FLC must carry caution flag');
+        assert(res.warnings.some((w) => w.code === 'TYPE_CAUTION'), 'Expected TYPE_CAUTION warning');
+      });
+
+      addTest('CIN with GOI, SGC, OPC, NPL, FTC, GAP, GAT, ULL, ULT all recognized', () => {
+        ['GOI', 'SGC', 'OPC', 'NPL', 'FTC', 'GAP', 'GAT', 'ULL', 'ULT'].forEach((code) => {
+          const res = V.validateCIN(`U74140DL2020${code}123456`, { currentYear: CURRENT_YEAR });
+          assert(res.structuralValid === true && res.references.companyType.recognized === true, `Expected ${code} recognized`);
+        });
+      });
+
+      addTest('CIN with unknown company type XYZ remains structurally valid with warning', () => {
+        const res = V.validateCIN('U74140DL2020XYZ123456', { currentYear: CURRENT_YEAR });
+        assert(res.structuralValid === true, 'Unknown company type must not fail structure');
+        assert(res.warnings.some((w) => w.code === 'CIN_TYPE_UNKNOWN'), 'Expected CIN_TYPE_UNKNOWN warning');
+      });
+
+      addTest('CIN with NIC 2008 research code 74101 is recognized without NIC_NOT_FOUND warning', () => {
+        const res = V.validateCIN('U74101DL2020PTC123456', { currentYear: CURRENT_YEAR });
+        assert(res.structuralValid === true, 'Expected structuralValid=true');
+        assert(res.references.nic.recognizedInNic2008 === true, 'Expected 74101 in NIC 2008');
+        assert(!res.warnings.some((w) => w.code === 'NIC_NOT_FOUND'), 'Should not emit NIC_NOT_FOUND');
+      });
+
+      addTest('CIN with very early year (1840) stays structurally valid with soft warning', () => {
+        const res = V.validateCIN('U74140DL1840PTC123456', { currentYear: CURRENT_YEAR });
+        assert(res.structuralValid === true, 'Expected structuralValid=true');
+        assert(res.warnings.some((w) => w.code === 'CIN_YEAR_EARLY'), 'Expected CIN_YEAR_EARLY warning');
+      });
+
+      // --- CIN invalid cases ---
+      addTest('CIN empty and whitespace-only rejected', () => {
+        assert(V.validateCIN('').errors[0].code === 'EMPTY_INPUT', 'Expected EMPTY_INPUT');
+        assert(V.validateCIN('   ').errors[0].code === 'EMPTY_INPUT', 'Expected EMPTY_INPUT for spaces');
+      });
+
+      addTest('CIN wrong lengths (20 and 22) rejected', () => {
+        assert(V.validateCIN('U74140DL2020PTC12345').errors[0].code === 'CIN_LENGTH', '20 chars rejected');
+        assert(V.validateCIN('U74140DL2020PTC1234567').errors[0].code === 'CIN_LENGTH', '22 chars rejected');
+      });
+
+      addTest('CIN special characters and internal spaces rejected', () => {
+        assert(V.validateCIN('U74140-DL2020PTC12345').errors[0].code === 'SPECIAL_CHARS', 'Hyphen rejected in CIN');
+        assert(V.validateCIN('U74140 DL2020PTC123456').errors[0].code === 'INTERNAL_SPACES', 'Internal space rejected');
+      });
+
+      addTest('CIN invalid listing status X74140DL2020PTC123456 rejected', () => {
+        const res = V.validateCIN('X74140DL2020PTC123456', { currentYear: CURRENT_YEAR });
+        assert(!res.structuralValid && res.errors[0].code === 'CIN_LISTING', 'Expected CIN_LISTING');
+      });
+
+      addTest('CIN invalid industry section U7414ADL2020PTC123456 rejected', () => {
+        const res = V.validateCIN('U7414ADL2020PTC123456', { currentYear: CURRENT_YEAR });
+        assert(!res.structuralValid && res.errors[0].code === 'CIN_INDUSTRY', 'Expected CIN_INDUSTRY');
+      });
+
+      addTest('CIN future year rejected', () => {
+        const futureYear = CURRENT_YEAR + 1;
+        const res = V.validateCIN(`U74140DL${futureYear}PTC123456`, { currentYear: CURRENT_YEAR });
+        assert(!res.structuralValid && res.errors[0].code === 'CIN_YEAR_FUTURE', 'Expected CIN_YEAR_FUTURE');
+      });
+
+      addTest('CIN invalid state, year, company type, and registration number sections rejected', () => {
+        assert(V.validateCIN('U74140D12020PTC123456', { currentYear: CURRENT_YEAR }).errors[0].code === 'CIN_STATE_FORMAT', 'State digit rejected');
+        assert(V.validateCIN('U74140DL202APTC123456', { currentYear: CURRENT_YEAR }).errors[0].code === 'CIN_YEAR_FORMAT', 'Year letter rejected');
+        assert(V.validateCIN('U74140DL2020PT1123456', { currentYear: CURRENT_YEAR }).errors[0].code === 'CIN_TYPE_FORMAT', 'Type digit rejected');
+        assert(V.validateCIN('U74140DL2020PTC12345A', { currentYear: CURRENT_YEAR }).errors[0].code === 'CIN_REG_NUMBER', 'Reg letter rejected');
+      });
+
+      // --- LLPIN valid cases ---
+      addTest('LLPIN real MCA register ref AAB-1234 passes', () => {
+        const res = V.validateLLPIN('AAB-1234');
+        assert(res.structuralValid === true, 'Expected structuralValid=true');
+        assert(res.mcaVerified === false, 'Expected mcaVerified=false');
+        assert(res.normalized === 'AAB-1234', 'Expected AAB-1234');
+        assert(res.warnings.some((w) => w.code === 'LLPIN_OBSERVED_CONVENTION'), 'Expected observed convention note');
+      });
+
+      addTest('LLPIN lowercase and omitted hyphen normalize to uppercase AAA-1234', () => {
+        const lower = V.validateLLPIN('  aab-1234  ');
+        assert(lower.structuralValid === true && lower.normalized === 'AAB-1234', 'Expected lowercase normalized');
+
+        const noHyphen = V.validateLLPIN('aab1234');
+        assert(noHyphen.structuralValid === true && noHyphen.normalized === 'AAB-1234' && !noHyphen.usedHyphen, 'Expected omitted hyphen accepted & normalized');
+      });
+
+      // --- LLPIN invalid cases ---
+      addTest('LLPIN empty and whitespace-only rejected', () => {
+        assert(V.validateLLPIN('').errors[0].code === 'EMPTY_INPUT', 'Expected EMPTY_INPUT');
+        assert(V.validateLLPIN('  ').errors[0].code === 'EMPTY_INPUT', 'Expected EMPTY_INPUT');
+      });
+
+      addTest('LLPIN invalid prefix 12A-1234 rejected', () => {
+        const res = V.validateLLPIN('12A-1234');
+        assert(!res.structuralValid && res.errors[0].code === 'LLPIN_PREFIX', 'Expected LLPIN_PREFIX');
+      });
+
+      addTest('LLPIN invalid suffix AAA-12B4 rejected', () => {
+        const res = V.validateLLPIN('AAA-12B4');
+        assert(!res.structuralValid && res.errors[0].code === 'LLPIN_SUFFIX', 'Expected LLPIN_SUFFIX');
+      });
+
+      addTest('LLPIN misplaced hyphen, multiple hyphens, spaces, and wrong length rejected', () => {
+        assert(V.validateLLPIN('AA-B1234').errors[0].code === 'LLPIN_HYPHEN_POS', 'Misplaced hyphen rejected');
+        assert(V.validateLLPIN('AAA--1234').errors[0].code === 'LLPIN_MULTI_HYPHEN', 'Multiple hyphens rejected');
+        assert(V.validateLLPIN('AAA 1234').errors[0].code === 'INTERNAL_SPACES', 'Internal space rejected');
+        assert(V.validateLLPIN('AAA-123').errors[0].code === 'LLPIN_LENGTH', 'Too short rejected');
+        assert(V.validateLLPIN('AAA@1234').errors[0].code === 'SPECIAL_CHARS', 'Special char rejected');
+      });
+
+      // --- Reference dictionary sanity ---
+      addTest('State dictionary contains 40 entries including historical and alternate codes', () => {
+        const keys = Object.keys(D.STATE_CODES);
+        assert(keys.length === 40, `Expected 40 state entries, found ${keys.length}`);
+        ['AN', 'CG', 'DD', 'DH', 'LA', 'OD', 'OR', 'TG', 'TS', 'UK', 'UT'].forEach((k) => {
+          assert(Object.prototype.hasOwnProperty.call(D.STATE_CODES, k), `Missing state code ${k}`);
+        });
+      });
+
+      // --- Run & render ---
+      const tbody = document.getElementById('results');
+      let passed = 0;
+
+      cases.forEach((tc, idx) => {
+        const tr = document.createElement('tr');
+        let ok = true;
+        let detail = 'OK';
+        try {
+          tc.fn();
+          passed += 1;
+        } catch (err) {
+          ok = false;
+          detail = err.message || String(err);
+        }
+
+        tr.innerHTML =
+          `<td>${idx + 1}</td>` +
+          `<td>${tc.name}</td>` +
+          `<td><span class="badge ${ok ? 'badge-pass' : 'badge-fail'}">${ok ? 'PASS' : 'FAIL'}</span></td>` +
+          `<td><code>${detail.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code></td>`;
+        tbody.appendChild(tr);
+      });
+
+      const summary = document.getElementById('summary');
+      const total = cases.length;
+      const failed = total - passed;
+      summary.textContent = `${passed} / ${total} tests passed (${failed} failed)`;
+      summary.classList.add(failed === 0 ? 'pass' : 'fail');
+      document.title = `[${passed}/${total}] FileSure Stage 2 Tests`;
+    })();
+  </script>
+</body>
+</html>

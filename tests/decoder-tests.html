@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FileSure — Stage 3 Decoder Test Suite</title>
+  <style>
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      margin: 0;
+      padding: 32px 24px;
+      background: #f4f6f9;
+      color: #162235;
+    }
+    main {
+      max-width: 960px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #dce3ec;
+      border-radius: 12px;
+      padding: 24px 28px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.5rem; color: #0f294a; }
+    .summary { margin: 0 0 20px; padding: 10px 14px; border-radius: 8px; font-weight: 600; }
+    .summary.pass { background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; }
+    .summary.fail { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { padding: 9px 10px; border-bottom: 1px solid #e5eaf1; text-align: left; vertical-align: top; }
+    th { background: #f8fafc; color: #0f294a; font-weight: 700; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85em; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; }
+    .badge-pass { background: #dcfce7; color: #166534; }
+    .badge-fail { background: #fee2e2; color: #991b1b; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Stage 3 CIN Decoder Test Suite</h1>
+    <p class="summary" id="summary">Running tests...</p>
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Case</th>
+          <th>Status</th>
+          <th>Detail</th>
+        </tr>
+      </thead>
+      <tbody id="results"></tbody>
+    </table>
+  </main>
+
+  <script src="../js/data.js"></script>
+  <script src="../js/validation.js"></script>
+  <script src="../js/decoder.js"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      const D = window.FileSureDecoder;
+      const CURRENT_YEAR = 2026;
+      const cases = [];
+
+      function addTest(name, fn) { cases.push({ name, fn }); }
+      function assert(condition, detail) { if (!condition) throw new Error(detail); }
+
+      addTest('Decodes all 6 sections of U74140DL2020PTC123456 with NIC 2004 separation', () => {
+        const dec = D.decodeCIN('U74140DL2020PTC123456', { currentYear: CURRENT_YEAR });
+        assert(dec !== null, 'Expected decoded object');
+        assert(dec.mcaVerified === false, 'Must never claim MCA verification');
+        assert(dec.fields.length === 6, `Expected 6 decoded fields, got ${dec.fields.length}`);
+        const byKey = Object.fromEntries(dec.fields.map((f) => [f.key, f]));
+        assert(byKey.listingStatus.value === 'Unlisted', 'Expected Unlisted');
+        assert(byKey.industryCode.raw === '74140', 'Expected industryCode 74140');
+        assert(byKey.stateCode.value === 'Delhi (DL)', 'Expected Delhi (DL)');
+        assert(byKey.incorporationYear.value === '2020', 'Expected 2020');
+        assert(byKey.companyTypeCode.raw === 'PTC', 'Expected PTC');
+        assert(byKey.registrationNumber.value === '123456', 'Expected 123456');
+        assert(dec.nicRecognition.structuralFormatValid === true, 'NIC structural format must be true');
+        assert(dec.nicRecognition.recognizedInNic2004 === true, 'Expected 74140 in NIC 2004');
+        assert(dec.nicRecognition.recognizedInNic2008 === false, 'Expected 74140 absent in NIC 2008');
+        assert(dec.nicRecognition.historicalVerified === false, 'historicalVerified must be false');
+      });
+
+      addTest('Decodes known real-world ref L27100MH1907PLC000260 accurately', () => {
+        const dec = D.decodeCIN('L27100MH1907PLC000260', { currentYear: CURRENT_YEAR });
+        assert(dec !== null, 'Expected decoded object');
+        const byKey = Object.fromEntries(dec.fields.map((f) => [f.key, f]));
+        assert(byKey.listingStatus.value === 'Listed', 'Expected Listed');
+        assert(byKey.stateCode.value === 'Maharashtra (MH)', 'Expected Maharashtra (MH)');
+        assert(byKey.incorporationYear.value === '1907', 'Expected 1907');
+        assert(byKey.companyTypeCode.raw === 'PLC', 'Expected PLC');
+        assert(byKey.registrationNumber.value === '000260', 'Expected 000260');
+        assert(dec.nicRecognition.recognizedInNic2008 === false, '27100 not in partial subset');
+        assert(dec.verificationLinks.masterData.startsWith('https://mcacdm.nic.in/'), 'Expected clean MCA link');
+      });
+
+      addTest('Preserves historical DD and alternate TG state codes with warning tags', () => {
+        const dd = D.decodeCIN('U74140DD2015PTC123456', { currentYear: CURRENT_YEAR });
+        const ddState = dd.fields.find((f) => f.key === 'stateCode');
+        assert(ddState.raw === 'DD' && ddState.status === 'historical', 'Expected DD historical');
+        assert(dd.warnings.some((w) => w.code === 'STATE_HISTORICAL'), 'Expected historical warning');
+
+        const tg = D.decodeCIN('U74140TG2020PTC123456', { currentYear: CURRENT_YEAR });
+        const tgState = tg.fields.find((f) => f.key === 'stateCode');
+        assert(tgState.raw === 'TG' && tgState.status === 'alternate', 'Expected TG alternate');
+        assert(tg.warnings.some((w) => w.code === 'STATE_ALTERNATE'), 'Expected alternate warning');
+      });
+
+      addTest('Flags conflicting FLC classification and unknown XYZ/ZZ codes cautiously', () => {
+        const flc = D.decodeCIN('U74140DL2020FLC123456', { currentYear: CURRENT_YEAR });
+        const flcField = flc.fields.find((f) => f.key === 'companyTypeCode');
+        assert(flcField.status === 'warning' && flcField.badge === 'Verify on MCA', 'Expected FLC warning');
+
+        const unk = D.decodeCIN('U74140ZZ2020XYZ123456', { currentYear: CURRENT_YEAR });
+        const unkState = unk.fields.find((f) => f.key === 'stateCode');
+        const unkType = unk.fields.find((f) => f.key === 'companyTypeCode');
+        assert(unkState.status === 'unknown' && unkType.status === 'unknown', 'Expected unknown tags');
+      });
+
+      addTest('Marks NIC 2008 subset match (74101) cleanly and flags early year (1840)', () => {
+        const nic = D.decodeCIN('U74101DL2020PTC123456', { currentYear: CURRENT_YEAR });
+        assert(nic.nicRecognition.recognizedInNic2008 === true && nic.nicRecognition.status === 'ok', 'Expected NIC 2008 match');
+
+        const early = D.decodeCIN('U74140DL1840PTC123456', { currentYear: CURRENT_YEAR });
+        const yearField = early.fields.find((f) => f.key === 'incorporationYear');
+        assert(yearField.status === 'warning' && yearField.badge === 'Early Year', 'Expected early year warning');
+      });
+
+      addTest('Returns null for invalid CIN and never decodes LLPIN', () => {
+        assert(D.decodeCIN('X74140DL2020PTC123456', { currentYear: CURRENT_YEAR }) === null, 'Invalid CIN must return null');
+        assert(D.decodeCIN('AAB-1234', { currentYear: CURRENT_YEAR }) === null, 'LLPIN must return null');
+        assert(D.decodeCIN('', { currentYear: CURRENT_YEAR }) === null, 'Empty must return null');
+      });
+
+      const tbody = document.getElementById('results');
+      let passed = 0;
+
+      cases.forEach((tc, idx) => {
+        const tr = document.createElement('tr');
+        let ok = true;
+        let detail = 'OK';
+        try { tc.fn(); passed += 1; } catch (err) { ok = false; detail = err.message || String(err); }
+        tr.innerHTML =
+          `<td>${idx + 1}</td>` +
+          `<td>${tc.name}</td>` +
+          `<td><span class="badge ${ok ? 'badge-pass' : 'badge-fail'}">${ok ? 'PASS' : 'FAIL'}</span></td>` +
+          `<td><code>${detail.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code></td>`;
+        tbody.appendChild(tr);
+      });
+
+      const summary = document.getElementById('summary');
+      const total = cases.length;
+      const failed = total - passed;
+      summary.textContent = `${passed} / ${total} tests passed (${failed} failed)`;
+      summary.classList.add(failed === 0 ? 'pass' : 'fail');
+      document.title = `[${passed}/${total}] FileSure Stage 3 Decoder Tests`;
+    })();
+  </script>
+</body>
+</html>

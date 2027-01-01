@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="36" height="36" role="img" aria-label="FileSure logo mark">
+  <rect width="36" height="36" rx="8" fill="#0F294A"/>
+  <path d="M11 10.5C11 9.67 11.67 9 12.5 9H20L25 14V25.5C25 26.33 24.33 27 23.5 27H12.5C11.67 27 11 26.33 11 25.5V10.5Z" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M19.5 9V14.5H25" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M14.5 20.2L17 22.7L21.5 17.7" fill="none" stroke="#60A5FA" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
